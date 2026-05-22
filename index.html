@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Web Speech — تحويل الصوت إلى نص</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@300;400;600;700;900&family=Tajawal:wght@300;400;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <!-- docx.js لإنشاء ملف Word مباشرة من المتصفح -->
+  <script src="https://unpkg.com/docx@8.5.0/build/index.umd.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg:       #0a0c10;
+      --surface:  #111318;
+      --border:   #1e2230;
+      --accent:   #00d9a3;
+      --accent2:  #0099ff;
+      --danger:   #ff4566;
+      --gold:     #f0c040;
+      --text:     #e8eaf0;
+      --muted:    #5a6070;
+      --radius:   16px;
+    }
+    body {
+      font-family: 'Cairo', sans-serif;
+      background: var(--bg); color: var(--text);
+      min-height: 100vh; display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      padding: 24px 16px 40px; position: relative; overflow-x: hidden;
+    }
+    body::before, body::after {
+      content:''; position:fixed; border-radius:50%;
+      filter:blur(120px); opacity:.1; pointer-events:none; z-index:0;
+    }
+    body::before { width:600px;height:600px;background:var(--accent);top:-200px;right:-150px; }
+    body::after  { width:500px;height:500px;background:var(--accent2);bottom:-150px;left:-150px; }
+    .container { position:relative; z-index:1; width:100%; max-width:880px; }
+
+    /* SIGNATURE */
+    .signature-bar { width:100%; display:flex; align-items:center; margin-bottom:28px; }
+    .sig-line { flex:1; height:1px; background:linear-gradient(to left,rgba(240,192,64,.6),transparent); }
+    .sig-line.right { background:linear-gradient(to right,rgba(240,192,64,.6),transparent); }
+    .sig-content {
+      display:flex; align-items:center; gap:12px; padding:10px 24px;
+      border:1px solid rgba(240,192,64,.25); border-radius:100px;
+      background:rgba(240,192,64,.04);
+    }
+    .sig-content::before,.sig-content::after { content:'◆'; font-size:.45rem; color:var(--gold); opacity:.7; }
+    .sig-icon {
+      width:34px; height:34px; border-radius:50%;
+      background:linear-gradient(135deg,rgba(240,192,64,.2),rgba(240,192,64,.05));
+      border:1px solid rgba(240,192,64,.35);
+      display:flex; align-items:center; justify-content:center; font-size:1rem;
+    }
+    .sig-text { display:flex; flex-direction:column; align-items:center; gap:1px; }
+    .sig-name { font-family:'Tajawal',sans-serif; font-size:.92rem; font-weight:700; color:var(--gold); white-space:nowrap; }
+    .sig-phone { font-family:'JetBrains Mono',monospace; font-size:.72rem; color:rgba(240,192,64,.55); letter-spacing:1px; direction:ltr; }
+
+    /* HEADER */
+    header { text-align:center; margin-bottom:36px; }
+    header h1 {
+      font-size:clamp(1.7rem,4vw,2.6rem); font-weight:900;
+      background:linear-gradient(135deg,var(--accent),var(--accent2));
+      -webkit-background-clip:text; -webkit-text-fill-color:transparent; background-clip:text;
+    }
+    header p { margin-top:10px; color:var(--muted); font-size:.92rem; font-weight:300; }
+
+    /* CARD */
+    .card {
+      background:var(--surface); border:1px solid var(--border);
+      border-radius:var(--radius); padding:28px;
+      transition:border-color .3s, box-shadow .3s;
+    }
+    .card.recording { border-color:rgba(255,69,102,.45); box-shadow:0 0 32px rgba(255,69,102,.5); }
+    .input-row { display:flex; gap:14px; align-items:flex-start; }
+
+    textarea {
+      flex:1; min-height:260px;
+      background:#0d0f14; border:1px solid var(--border); border-radius:12px;
+      color:var(--text); font-family:'Cairo',sans-serif; font-size:1.05rem;
+      line-height:1.9; padding:18px 20px; resize:vertical; outline:none; direction:rtl;
+      transition:border-color .3s, box-shadow .3s;
+    }
+    textarea::placeholder { color:var(--muted); }
+    textarea:focus { border-color:var(--accent); box-shadow:0 0 0 3px rgba(0,217,163,.1); }
+
+    /* CONTROLS */
+    .controls { display:flex; flex-direction:column; align-items:center; gap:12px; padding-top:4px; }
+
+    .btn-mic {
+      width:64px; height:64px; border-radius:50%;
+      border:2px solid var(--accent);
+      background:linear-gradient(135deg,#1a2a22,#0d1a14);
+      color:var(--accent); font-size:1.7rem; cursor:pointer;
+      display:flex; align-items:center; justify-content:center;
+      transition:all .25s; flex-shrink:0;
+    }
+    .btn-mic:hover { box-shadow:0 0 24px rgba(0,217,163,.35); transform:scale(1.06); }
+    .btn-mic.active {
+      background:linear-gradient(135deg,#2a1018,#1a060c);
+      border-color:var(--danger); color:var(--danger);
+      animation:pulse-ring 1.4s ease-out infinite;
+    }
+    @keyframes pulse-ring {
+      0%  { box-shadow:0 0 0 0 rgba(255,69,102,.55); }
+      70% { box-shadow:0 0 0 16px rgba(255,69,102,0); }
+      100%{ box-shadow:0 0 0 0 rgba(255,69,102,0); }
+    }
+
+    /* زر الترجمة */
+    .btn-translate {
+      width:64px; overflow:hidden; border-radius:10px;
+      border:2px solid var(--accent2);
+      background:linear-gradient(135deg,#0d1a2a,#06101a);
+      color:var(--accent2); font-family:'JetBrains Mono',monospace;
+      font-size:.85rem; font-weight:700; cursor:pointer;
+      display:flex; flex-direction:column; align-items:center; justify-content:center;
+      gap:2px; max-height:0; padding:0; opacity:0; pointer-events:none;
+      transition:max-height .3s ease, opacity .3s ease, padding .3s ease;
+    }
+    .btn-translate.show { max-height:60px; opacity:1; padding:8px 4px; pointer-events:all; }
+    .btn-translate:hover { background:#0a1e34; box-shadow:0 0 20px rgba(0,153,255,.4); }
+    .btn-translate:disabled { opacity:.5; cursor:wait; }
+    .btn-translate .lbl { font-size:.62rem; color:var(--muted); font-family:'Cairo',sans-serif; }
+
+    /* STATUS */
+    .status-bar {
+      margin-top:18px; display:flex; align-items:center; gap:10px;
+      font-size:.82rem; color:var(--muted); min-height:26px;
+    }
+    .dot { width:8px;height:8px;border-radius:50%;background:var(--muted);flex-shrink:0;transition:background .3s; }
+    .dot.on  { background:var(--danger); animation:blink 1s ease-in-out infinite; }
+    .dot.ok  { background:var(--accent); }
+    @keyframes blink { 0%,100%{opacity:1}50%{opacity:.25} }
+    .waveform { display:none; align-items:center; gap:3px; height:20px; }
+    .waveform.active { display:flex; }
+    .waveform span { width:3px;border-radius:2px;background:var(--danger);animation:wave .8s ease-in-out infinite; }
+    .waveform span:nth-child(1){height:6px;  animation-delay:.00s}
+    .waveform span:nth-child(2){height:14px; animation-delay:.10s}
+    .waveform span:nth-child(3){height:10px; animation-delay:.20s}
+    .waveform span:nth-child(4){height:18px; animation-delay:.15s}
+    .waveform span:nth-child(5){height:8px;  animation-delay:.05s}
+    @keyframes wave { 0%,100%{transform:scaleY(1)}50%{transform:scaleY(.3)} }
+
+    /* FOOTER */
+    .footer-row { margin-top:20px; display:flex; gap:10px; justify-content:flex-end; flex-wrap:wrap; }
+    .btn-action {
+      padding:9px 22px; border-radius:9px; border:1px solid var(--border);
+      background:transparent; color:var(--muted);
+      font-family:'Cairo',sans-serif; font-size:.85rem; cursor:pointer; transition:all .2s;
+    }
+    .btn-action:hover { border-color:var(--accent); color:var(--accent); }
+
+    /* زر Word — بلون مميز */
+    .btn-word {
+      padding:9px 22px; border-radius:9px;
+      border:1px solid rgba(43,125,233,.4);
+      background:rgba(43,125,233,.08);
+      color:#5ba3f5;
+      font-family:'Cairo',sans-serif; font-size:.85rem; cursor:pointer;
+      transition:all .2s; display:flex; align-items:center; gap:7px;
+      max-height:0; overflow:hidden; opacity:0; pointer-events:none; padding:0;
+      transition:max-height .3s, opacity .3s, padding .3s;
+    }
+    .btn-word.show {
+      max-height:50px; opacity:1; pointer-events:all;
+      padding:9px 22px;
+    }
+    .btn-word:hover { border-color:#5ba3f5; background:rgba(43,125,233,.15); color:#fff; }
+    .btn-word:disabled { opacity:.4; cursor:wait; }
+    .word-icon { font-size:1rem; }
+
+    /* TOAST */
+    .toast {
+      position:fixed; bottom:28px; left:50%;
+      transform:translateX(-50%) translateY(80px);
+      background:#1a2030; border:1px solid var(--border);
+      color:var(--text); padding:11px 26px; border-radius:100px;
+      font-size:.88rem; opacity:0;
+      transition:all .35s cubic-bezier(.34,1.56,.64,1);
+      z-index:100; white-space:nowrap;
+    }
+    .toast.show { opacity:1; transform:translateX(-50%) translateY(0); }
+  </style>
+</head>
+<body>
+<div class="container">
+
+  <div class="signature-bar">
+    <div class="sig-line"></div>
+    <div class="sig-content">
+      <div class="sig-icon">🏗️</div>
+      <div class="sig-text">
+        <span class="sig-name">تصميم م. سامح التركي</span>
+        <span class="sig-phone">01117130846</span>
+      </div>
+    </div>
+    <div class="sig-line right"></div>
+  </div>
+
+  <header>
+    <h1>🎙️ تحويل الصوت إلى نص</h1>
+    <p>اضغط على المايك وتحدّث بالعربية — يستمر في الاستماع حتى توقفه بنفسك</p>
+  </header>
+
+  <div class="card" id="card">
+    <div class="input-row">
+      <textarea id="output" placeholder="سيظهر هنا ما تقوله…" spellcheck="false"></textarea>
+      <div class="controls">
+        <button class="btn-mic" id="btnMic" title="ابدأ التسجيل">🎤</button>
+        <button class="btn-translate" id="btnTranslate" title="ترجم إلى الإنجليزية">
+          🌐<span class="lbl">EN</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="status-bar">
+      <span class="dot" id="dot"></span>
+      <div class="waveform" id="wave">
+        <span></span><span></span><span></span><span></span><span></span>
+      </div>
+      <span id="statusText">جاهز</span>
+    </div>
+
+    <div class="footer-row">
+      <button class="btn-word" id="btnWord" title="تصدير إلى Word">
+        <span class="word-icon">📄</span> تصدير Word
+      </button>
+      <button class="btn-action" id="btnCopy">نسخ</button>
+      <button class="btn-action" id="btnClear">مسح</button>
+    </div>
+  </div>
+
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+(function () {
+
+  var btnMic       = document.getElementById('btnMic');
+  var btnTranslate = document.getElementById('btnTranslate');
+  var btnWord      = document.getElementById('btnWord');
+  var btnCopy      = document.getElementById('btnCopy');
+  var btnClear     = document.getElementById('btnClear');
+  var output       = document.getElementById('output');
+  var dot          = document.getElementById('dot');
+  var wave         = document.getElementById('wave');
+  var statusText   = document.getElementById('statusText');
+  var card         = document.getElementById('card');
+  var toast        = document.getElementById('toast');
+
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) {
+    statusText.textContent = '⚠️ المتصفح لا يدعم الميكروفون';
+    btnMic.disabled = true;
+  }
+
+  var isRecording  = false;
+  var recognition  = null;
+  var finalText    = '';
+  var restartTimer = null;
+
+  function buildRec() {
+    var r = new SR();
+    r.lang            = 'ar-EG';
+    r.continuous      = false;
+    r.interimResults  = true;
+    r.maxAlternatives = 1;
+
+    r.onstart = function () { setUI(true); };
+
+    r.onresult = function (e) {
+      var interim = '';
+      for (var i = e.resultIndex; i < e.results.length; i++) {
+        var t = e.results[i][0].transcript;
+        if (e.results[i].isFinal) { finalText += t + ' '; }
+        else { interim = t; }
+      }
+      output.value = finalText + interim;
+      output.scrollTop = output.scrollHeight;
+      updateBtns();
+    };
+
+    r.onerror = function (e) {
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+        showToast('⛔ غير مسموح بالميكروفون');
+        isRecording = false; setUI(false);
+      }
+    };
+
+    r.onend = function () {
+      if (isRecording) {
+        clearTimeout(restartTimer);
+        restartTimer = setTimeout(function () {
+          if (!isRecording) return;
+          recognition = buildRec();
+          try { recognition.start(); } catch (ex) {}
+        }, 200);
+      } else {
+        setUI(false);
+      }
+    };
+
+    return r;
+  }
+
+  function startRecording() {
+    var cur = output.value;
+    finalText   = cur ? (cur.trimEnd() + ' ') : '';
+    isRecording = true;
+    recognition = buildRec();
+    try { recognition.start(); }
+    catch (ex) { showToast('⚠️ تعذّر بدء التسجيل'); isRecording = false; setUI(false); }
+  }
+
+  function stopRecording() {
+    isRecording = false;
+    clearTimeout(restartTimer);
+    if (recognition) { try { recognition.abort(); } catch (_) {} recognition = null; }
+    setUI(false);
+  }
+
+  function setUI(on) {
+    btnMic.classList.toggle('active', on);
+    card.classList.toggle('recording', on);
+    dot.className = 'dot' + (on ? ' on' : '');
+    wave.classList.toggle('active', on);
+    statusText.textContent = on ? 'يستمع…' : (finalText.trim() ? 'تم التسجيل' : 'جاهز');
+    btnMic.innerHTML = on ? '⏹' : '🎤';
+    btnMic.title     = on ? 'أوقف التسجيل' : 'ابدأ التسجيل';
+  }
+
+  function updateBtns() {
+    var hasText = output.value.trim().length > 0;
+    btnTranslate.classList.toggle('show', hasText);
+    btnWord.classList.toggle('show', hasText);
+  }
+
+  btnMic.addEventListener('click', function () {
+    if (isRecording) stopRecording(); else startRecording();
+  });
+
+  // ── ترجمة ────────────────────────────────────────────────────────
+  btnTranslate.addEventListener('click', async function () {
+    var text = output.value.trim();
+    if (!text) return showToast('لا يوجد نص للترجمة');
+    var wasRec = isRecording;
+    if (wasRec) stopRecording();
+    btnTranslate.disabled = true;
+    btnTranslate.innerHTML = '⏳';
+    try {
+      var res  = await fetch('https://api.mymemory.translated.net/get?q=' + encodeURIComponent(text) + '&langpair=ar|en');
+      var data = await res.json();
+      var tr   = data && data.responseData && data.responseData.translatedText;
+      if (tr && tr.toLowerCase().indexOf('mymemory') === -1) {
+        finalText = tr + ' '; output.value = tr;
+        output.dir = 'ltr'; output.style.textAlign = 'left';
+        dot.className = 'dot ok';
+        statusText.textContent = 'تمت الترجمة ✓';
+        showToast('✅ تمت الترجمة إلى الإنجليزية');
+        updateBtns();
+      } else {
+        showToast('⚠️ تعذّرت الترجمة');
+        if (wasRec) startRecording();
+      }
+    } catch (e) {
+      showToast('⚠️ خطأ في الاتصال');
+      if (wasRec) startRecording();
+    } finally {
+      btnTranslate.disabled = false;
+      btnTranslate.innerHTML = '🌐<span class="lbl">EN</span>';
+    }
+  });
+
+  // ── تصدير Word ────────────────────────────────────────────────────
+  btnWord.addEventListener('click', async function () {
+    var text = output.value.trim();
+    if (!text) return showToast('لا يوجد نص للتصدير');
+    if (typeof docx === 'undefined') return showToast('⚠️ مكتبة Word لم تُحمَّل بعد');
+
+    btnWord.disabled = true;
+    btnWord.innerHTML = '<span>⏳</span> جاري الإنشاء…';
+
+    try {
+      var isRTL = (output.dir !== 'ltr');
+      var now   = new Date();
+
+      // تقسيم النص إلى فقرات — النص فقط بدون رأس أو تذييل
+      var lines = text.split(/\n+/).filter(function(l){ return l.trim(); });
+
+      var paragraphs = lines.map(function(line) {
+        return new docx.Paragraph({
+          children: [new docx.TextRun({
+            text: line,
+            size: 26,
+            font: 'Arial',
+            rtl: isRTL,
+          })],
+          alignment: isRTL ? docx.AlignmentType.RIGHT : docx.AlignmentType.LEFT,
+          bidirectional: isRTL,
+          spacing: { after: 200, line: 360 },
+        });
+      });
+
+      var doc = new docx.Document({
+        creator: 'م. سامح التركي',
+        title: 'نص مُحوَّل — Web Speech',
+        description: 'تم إنشاؤه بواسطة تطبيق Web Speech',
+        sections: [{
+          properties: {
+            page: {
+              size: { width: 11906, height: 16838 },
+              margin: { top: 1440, right: 1440, bottom: 1440, left: 1440 },
+            },
+          },
+          children: paragraphs,
+        }],
+      });
+
+      var buffer = await docx.Packer.toBlob(doc);
+      var url    = URL.createObjectURL(buffer);
+      var a      = document.createElement('a');
+      a.href     = url;
+      a.download = 'speech_' + now.getFullYear() + '-' +
+                   String(now.getMonth()+1).padStart(2,'0') + '-' +
+                   String(now.getDate()).padStart(2,'0') + '.docx';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+
+      showToast('📄 تم تصدير ملف Word بنجاح');
+    } catch (err) {
+      console.error(err);
+      showToast('⚠️ خطأ أثناء إنشاء الملف');
+    } finally {
+      btnWord.disabled = false;
+      btnWord.innerHTML = '<span class="word-icon">📄</span> تصدير Word';
+    }
+  });
+
+  // ── نسخ ──────────────────────────────────────────────────────────
+  btnCopy.addEventListener('click', async function () {
+    var t = output.value.trim();
+    if (!t) return showToast('لا يوجد نص للنسخ');
+    try { await navigator.clipboard.writeText(t); }
+    catch (_) { output.select(); document.execCommand('copy'); }
+    showToast('📋 تم النسخ');
+  });
+
+  // ── مسح ──────────────────────────────────────────────────────────
+  btnClear.addEventListener('click', function () {
+    if (isRecording) stopRecording();
+    finalText = ''; output.value = '';
+    output.dir = 'rtl'; output.style.textAlign = '';
+    dot.className = 'dot'; statusText.textContent = 'جاهز';
+    updateBtns();
+  });
+
+  // ── Toast ─────────────────────────────────────────────────────────
+  var toastTimer;
+  function showToast(msg) {
+    toast.textContent = msg;
+    toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toast.classList.remove('show'); }, 3200);
+  }
+
+})();
+</script>
+</body>
+</html>
